@@ -1,0 +1,6 @@
+{
+  "name": "Blue Lock Cards",
+  "description": "Tactical 1v1 Blue Lock striker card battle game with deck building, Ego Awakening combos, and Blue Lock Ranking progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

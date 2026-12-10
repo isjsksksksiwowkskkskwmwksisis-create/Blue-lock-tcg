@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Blue Lock Egoist player profile, ranking, currency, unlocked strikers, and active 8-card tactical deck.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player egoist display name."
+        },
+        "blueLockRank": {
+          "type": "integer",
+          "description": "Current Blue Lock ranking from 300 down to 1."
+        },
+        "egoPoints": {
+          "type": "integer",
+          "description": "Ego Points currency earned from matches used to unlock elite strikers."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total matches lost."
+        },
+        "goalsScored": {
+          "type": "integer",
+          "description": "Total career goals scored across matches."
+        },
+        "activeDeckIds": {
+          "type": "array",
+          "description": "Ordered list of 8 card IDs in the player's active match deck."
+        },
+        "unlockedCardIds": {
+          "type": "array",
+          "description": "List of unlocked card IDs owned by the player (8 to 800)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "blueLockRank",
+        "egoPoints",
+        "wins",
+        "losses",
+        "goalsScored",
+        "activeDeckIds",
+        "unlockedCardIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Immutable record of a completed Blue Lock card battle against a rival stratum.",
+      "type": "object",
+      "properties": {
+        "rivalId": {
+          "type": "string",
+          "description": "Identifier of the rival stratum boss."
+        },
+        "rivalName": {
+          "type": "string",
+          "description": "Display name of the rival stratum."
+        },
+        "playerScore": {
+          "type": "integer",
+          "description": "Goals scored by the player."
+        },
+        "rivalScore": {
+          "type": "integer",
+          "description": "Goals scored by the rival."
+        },
+        "won": {
+          "type": "boolean",
+          "description": "Whether the player won the match."
+        },
+        "mvpCardId": {
+          "type": "string",
+          "description": "ID of the player's highest-impact striker card in the match."
+        },
+        "egoPointsEarned": {
+          "type": "integer",
+          "description": "Ego Points awarded for this match."
+        },
+        "rankDelta": {
+          "type": "integer",
+          "description": "Change in Blue Lock rank (negative means climbing toward #1)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match was recorded (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "rivalId",
+        "rivalName",
+        "playerScore",
+        "rivalScore",
+        "won",
+        "mvpCardId",
+        "egoPointsEarned",
+        "rankDelta",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Per-user Blue Lock Egoist profile, rank, currency, unlocked roster, and active 8-card deck."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchRecord"
+      },
+      "description": "Per-user subcollection of completed card battle records."
+    }
+  }
+}

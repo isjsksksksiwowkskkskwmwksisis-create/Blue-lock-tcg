@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Blue Lock Cards</string>
+    <string name="tab_packs">Packs</string>
+    <string name="tab_squad">Squad</string>
+    <string name="tab_records">Archive</string>
+</resources>
