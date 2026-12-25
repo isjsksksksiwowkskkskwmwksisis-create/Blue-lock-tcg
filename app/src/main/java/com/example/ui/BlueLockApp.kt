@@ -20,10 +20,16 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,6 +62,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.data.BlueLockRepository
 import com.example.data.local.BlueLockDatabase
+import com.example.model.MissionCatalog
+import com.example.ui.screens.ArenaScreen
+import com.example.ui.screens.BattleArenaScreen
+import com.example.ui.screens.MissionsScreen
+import com.example.ui.screens.OnlineModeScreen
 import com.example.ui.screens.PacksScreen
 import com.example.ui.screens.RecordsScreen
 import com.example.ui.screens.SquadScreen
@@ -86,8 +99,16 @@ fun BlueLockApp() {
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val lastPackOpening by viewModel.lastPackOpening.collectAsStateWithLifecycle()
     val isOpeningPack by viewModel.isOpeningPack.collectAsStateWithLifecycle()
-    val isClaimingEgo by viewModel.isClaimingEgo.collectAsStateWithLifecycle()
+    val isClaimingMissionId by viewModel.isClaimingMissionId.collectAsStateWithLifecycle()
+    val packCountdownMillis by viewModel.packCountdownMillis.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val activeBattle by viewModel.battleState.collectAsStateWithLifecycle()
+    var showOnlineMode by remember { mutableStateOf(false) }
+    var onlineBannerMessage by remember { mutableStateOf<String?>(null) }
+
+    val claimableMissions = (profileState as? UiState.Success)?.data?.let {
+        remember(it) { MissionCatalog.countClaimable(it) }
+    } ?: 0
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -95,6 +116,12 @@ fun BlueLockApp() {
         val msg = statusBanner ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearStatusBanner()
+    }
+
+    LaunchedEffect(onlineBannerMessage) {
+        val msg = onlineBannerMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        onlineBannerMessage = null
     }
 
     BoxWithConstraints(
@@ -109,7 +136,7 @@ fun BlueLockApp() {
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && activeBattle == null && !showOnlineMode) {
                     NavigationBar(
                         containerColor = MidnightTurf,
                         windowInsets = WindowInsets.navigationBars
@@ -120,10 +147,23 @@ fun BlueLockApp() {
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tabLabel(tab)
-                                    )
+                                    if (tab == MainTab.MISSIONS && claimableMissions > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text("$claimableMissions") }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = tabLabel(tab)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = tabIcon(tab, selected),
+                                            contentDescription = tabLabel(tab)
+                                        )
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -150,7 +190,7 @@ fun BlueLockApp() {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (useNavRail && activeBattle == null && !showOnlineMode) {
                     NavigationRail(
                         containerColor = MidnightTurf,
                         modifier = Modifier
@@ -164,10 +204,23 @@ fun BlueLockApp() {
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tabLabel(tab)
-                                    )
+                                    if (tab == MainTab.MISSIONS && claimableMissions > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text("$claimableMissions") }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = tabLabel(tab)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = tabIcon(tab, selected),
+                                            contentDescription = tabLabel(tab)
+                                        )
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -239,25 +292,58 @@ fun BlueLockApp() {
                             }
                             is UiState.Success -> {
                                 val profile = state.data
-                                when (selectedTab) {
-                                    MainTab.PACKS -> PacksScreen(
-                                        profile = profile,
-                                        isOpeningPack = isOpeningPack,
-                                        isClaimingEgo = isClaimingEgo,
-                                        lastPackOpening = lastPackOpening,
-                                        onClaimEgoPoints = viewModel::claimTrainingEgoPoints,
-                                        onOpenRandomPack = viewModel::openRandomPack,
-                                        onOpenPack = viewModel::openPack,
-                                        onDismissPackOpening = viewModel::dismissPackOpening,
-                                        onDraftPulledCard = viewModel::toggleCardInDeck
+                                val battle = activeBattle
+                                if (battle != null) {
+                                    BattleArenaScreen(
+                                        battleState = battle,
+                                        onAttachEnergyToActive = viewModel::attachEnergyToActive,
+                                        onAttachEnergyToBench = viewModel::attachEnergyToBench,
+                                        onDeployToBench = viewModel::deployBattleCardToBench,
+                                        onRetreatToBench = viewModel::retreatActiveToBench,
+                                        onAttack = viewModel::attackWithActive,
+                                        onEndTurn = viewModel::endTurnWithoutAttack,
+                                        onPromoteFromBench = viewModel::promoteFromBench,
+                                        onRematch = viewModel::rematchBattle,
+                                        onExitBattle = viewModel::exitBattle
                                     )
-                                    MainTab.SQUAD -> SquadScreen(
-                                        profile = profile,
-                                        onUnlockCard = viewModel::unlockCard,
-                                        onSwapDeckSlot = viewModel::swapDeckSlot,
-                                        onDraftCard = viewModel::toggleCardInDeck
+                                } else if (showOnlineMode) {
+                                    OnlineModeScreen(
+                                        localProfile = profile,
+                                        onBackToOffline = { showOnlineMode = false },
+                                        onShowBanner = { msg -> onlineBannerMessage = msg }
                                     )
-                                    MainTab.RECORDS -> RecordsScreen(profile = profile)
+                                } else {
+                                    when (selectedTab) {
+                                        MainTab.PACKS -> PacksScreen(
+                                            profile = profile,
+                                            packCountdownMillis = packCountdownMillis,
+                                            isOpeningPack = isOpeningPack,
+                                            lastPackOpening = lastPackOpening,
+                                            onOpenMissions = viewModel::openMissionsTab,
+                                            onOpenOnlineMode = { showOnlineMode = true },
+                                            onOpenRandomPack = viewModel::openRandomPack,
+                                            onOpenPack = viewModel::openPack,
+                                            onDismissPackOpening = viewModel::dismissPackOpening,
+                                            onDraftPulledCard = viewModel::toggleCardInDeck
+                                        )
+                                        MainTab.ARENA -> ArenaScreen(
+                                            profile = profile,
+                                            onStartBattle = viewModel::startBattle,
+                                            onOpenOnlineMode = { showOnlineMode = true }
+                                        )
+                                        MainTab.MISSIONS -> MissionsScreen(
+                                            profile = profile,
+                                            claimingMissionId = isClaimingMissionId,
+                                            onClaimMission = viewModel::claimMission
+                                        )
+                                        MainTab.SQUAD -> SquadScreen(
+                                            profile = profile,
+                                            onUnlockCard = viewModel::unlockCard,
+                                            onSwapDeckSlot = viewModel::swapDeckSlot,
+                                            onDraftCard = viewModel::toggleCardInDeck
+                                        )
+                                        MainTab.RECORDS -> RecordsScreen(profile = profile)
+                                    }
                                 }
                             }
                         }
@@ -271,12 +357,16 @@ fun BlueLockApp() {
 @Composable
 private fun tabLabel(tab: MainTab): String = when (tab) {
     MainTab.PACKS -> stringResource(R.string.tab_packs)
+    MainTab.ARENA -> stringResource(R.string.tab_arena)
+    MainTab.MISSIONS -> stringResource(R.string.tab_missions)
     MainTab.SQUAD -> stringResource(R.string.tab_squad)
     MainTab.RECORDS -> stringResource(R.string.tab_records)
 }
 
 private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
     MainTab.PACKS -> if (selected) Icons.Filled.Style else Icons.Outlined.Style
+    MainTab.ARENA -> if (selected) Icons.Filled.SportsSoccer else Icons.Outlined.SportsSoccer
+    MainTab.MISSIONS -> if (selected) Icons.Filled.TaskAlt else Icons.Outlined.TaskAlt
     MainTab.SQUAD -> if (selected) Icons.Filled.Groups else Icons.Outlined.Groups
     MainTab.RECORDS -> if (selected) Icons.Filled.EmojiEvents else Icons.Outlined.EmojiEvents
 }

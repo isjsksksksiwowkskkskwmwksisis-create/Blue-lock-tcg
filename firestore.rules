@@ -26,111 +26,233 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidPlayerProfile(data) {
+    function isValidDeckList(cards) {
+      return cards is list &&
+             cards.size() >= 1 &&
+             cards.size() <= 8 &&
+             cards[0] is string &&
+             cards[0].size() >= 1 &&
+             cards[0].size() <= 64;
+    }
+
+    function isValidOnlineProfile(data) {
       return data.userId is string &&
              data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string &&
-             data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
              data.blueLockRank is int &&
              data.blueLockRank >= 1 && data.blueLockRank <= 300 &&
-             data.egoPoints is int &&
-             data.egoPoints >= 0 && data.egoPoints <= 1000000 &&
+             data.rating is int &&
+             data.rating >= 0 && data.rating <= 10000 &&
              data.wins is int &&
              data.wins >= 0 && data.wins <= 100000 &&
              data.losses is int &&
              data.losses >= 0 && data.losses <= 100000 &&
              data.goalsScored is int &&
              data.goalsScored >= 0 && data.goalsScored <= 500000 &&
-             data.activeDeckIds is list &&
-             data.activeDeckIds.size() == 8 &&
-             data.activeDeckIds[0] is string &&
-             data.unlockedCardIds is list &&
-             data.unlockedCardIds.size() >= 8 && data.unlockedCardIds.size() <= 800 &&
-             data.unlockedCardIds[0] is string &&
+             data.squadAvgOvr is int &&
+             data.squadAvgOvr >= 50 && data.squadAvgOvr <= 99 &&
+             isValidDeckList(data.deckCardIds) &&
+             data.publicListing is bool &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
     }
 
-    function isValidMatchRecord(data) {
-      return data.rivalId is string &&
-             data.rivalId.size() >= 1 && data.rivalId.size() <= 64 &&
-             data.rivalName is string &&
-             data.rivalName.size() >= 1 && data.rivalName.size() <= 60 &&
-             data.playerScore is int &&
-             data.playerScore >= 0 && data.playerScore <= 20 &&
-             data.rivalScore is int &&
-             data.rivalScore >= 0 && data.rivalScore <= 20 &&
-             data.won is bool &&
-             data.mvpCardId is string &&
-             data.mvpCardId.size() >= 1 && data.mvpCardId.size() <= 64 &&
-             data.egoPointsEarned is int &&
-             data.egoPointsEarned >= 0 && data.egoPointsEarned <= 5000 &&
-             data.rankDelta is int &&
-             data.rankDelta >= -50 && data.rankDelta <= 50 &&
+    function isValidOnlineMatch(data) {
+      return data.hostUid is string &&
+             data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostName is string &&
+             data.hostName.size() >= 1 && data.hostName.size() <= 40 &&
+             isValidDeckList(data.hostDeckCardIds) &&
+             (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128)) &&
+             (!('guestName' in data) || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 40)) &&
+             (!('guestDeckCardIds' in data) || isValidDeckList(data.guestDeckCardIds)) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 && data.memberUids.size() <= 2 &&
+             data.memberUids[0] is string &&
+             data.status in ['waiting', 'active', 'finished'] &&
+             data.turnUid is string &&
+             data.turnUid.size() >= 1 && data.turnUid.size() <= 128 &&
+             data.turnNumber is int &&
+             data.turnNumber >= 1 && data.turnNumber <= 200 &&
+             data.hostPoints is int &&
+             data.hostPoints >= 0 && data.hostPoints <= 3 &&
+             data.guestPoints is int &&
+             data.guestPoints >= 0 && data.guestPoints <= 3 &&
+             (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() >= 1 && data.winnerUid.size() <= 128)) &&
+             data.hostActiveCardId is string &&
+             data.hostActiveCardId.size() >= 1 && data.hostActiveCardId.size() <= 64 &&
+             data.hostActiveHp is int &&
+             data.hostActiveHp >= 0 && data.hostActiveHp <= 300 &&
+             data.hostActiveMaxHp is int &&
+             data.hostActiveMaxHp >= 60 && data.hostActiveMaxHp <= 300 &&
+             data.hostActiveEnergy is int &&
+             data.hostActiveEnergy >= 0 && data.hostActiveEnergy <= 15 &&
+             data.hostActiveIndex is int &&
+             data.hostActiveIndex >= 0 && data.hostActiveIndex <= 8 &&
+             (!('guestActiveCardId' in data) || (data.guestActiveCardId is string && data.guestActiveCardId.size() >= 1 && data.guestActiveCardId.size() <= 64)) &&
+             data.guestActiveHp is int &&
+             data.guestActiveHp >= 0 && data.guestActiveHp <= 300 &&
+             data.guestActiveMaxHp is int &&
+             data.guestActiveMaxHp >= 0 && data.guestActiveMaxHp <= 300 &&
+             data.guestActiveEnergy is int &&
+             data.guestActiveEnergy >= 0 && data.guestActiveEnergy <= 15 &&
+             data.guestActiveIndex is int &&
+             data.guestActiveIndex >= 0 && data.guestActiveIndex <= 8 &&
+             data.lastActionMessage is string &&
+             data.lastActionMessage.size() <= 160 &&
              data.createdAt is timestamp &&
-             data.createdAt <= request.time;
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
     }
 
-    match /users/{userId} {
-      allow get, list: if isOwner(userId);
+    // Public PvP leaderboard profiles (contains zero PII)
+    match /online_profiles/{userId} {
+      allow get: if isSignedIn() &&
+                    isValidId(userId) &&
+                    (userId == request.auth.uid || existing().publicListing == true);
+
+      allow list: if isSignedIn() && resource.data.publicListing == true;
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
-                         'userId', 'displayName', 'blueLockRank', 'egoPoints',
-                         'wins', 'losses', 'goalsScored', 'activeDeckIds',
-                         'unlockedCardIds', 'createdAt', 'updatedAt'
+                         'userId', 'displayName', 'blueLockRank', 'rating',
+                         'wins', 'losses', 'goalsScored', 'squadAvgOvr',
+                         'deckCardIds', 'publicListing', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'blueLockRank', 'egoPoints',
-                         'wins', 'losses', 'goalsScored', 'activeDeckIds',
-                         'unlockedCardIds', 'createdAt', 'updatedAt'
+                         'userId', 'displayName', 'blueLockRank', 'rating',
+                         'wins', 'losses', 'goalsScored', 'squadAvgOvr',
+                         'deckCardIds', 'publicListing', 'createdAt', 'updatedAt'
                        ]) &&
-                       isValidPlayerProfile(incoming());
+                       isValidOnlineProfile(incoming());
 
-      allow update: if isOwner(userId) &&
+      allow update: if isValidOnlineProfile(incoming()) &&
+                       isOwner(userId) &&
                        isValidId(userId) &&
-                       isValidPlayerProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action: Update Active Deck
-                         incoming().diff(existing()).affectedKeys().hasOnly(['activeDeckIds', 'updatedAt']) ||
-                         // Action: Unlock Card / Open Pack
-                         incoming().diff(existing()).affectedKeys().hasOnly(['egoPoints', 'unlockedCardIds', 'updatedAt']) ||
-                         // Action: Claim Ego Points
-                         incoming().diff(existing()).affectedKeys().hasOnly(['egoPoints', 'updatedAt']) ||
-                         // Action: Record Match Progression
+                         // Action: Sync squad snapshot & public display name
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'blueLockRank', 'egoPoints', 'wins', 'losses', 'goalsScored', 'updatedAt'
+                           'displayName', 'blueLockRank', 'squadAvgOvr', 'deckCardIds', 'publicListing', 'updatedAt'
                          ]) ||
-                         // Action: Update Display Name
-                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+                         // Action: Record online PvP match outcome
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'rating', 'wins', 'losses', 'goalsScored', 'updatedAt'
+                         ])
                        );
 
-      allow delete: if isOwner(userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
 
-      match /matches/{matchId} {
-        allow get, list: if isOwner(userId);
+    // Live 1v1 Blue Lock Pocket PvP matches
+    match /online_matches/{matchId} {
+      allow get: if isSignedIn() &&
+                    isValidId(matchId) &&
+                    (existing().status == 'waiting' || request.auth.uid in existing().memberUids);
 
-        allow create: if isOwner(userId) &&
-                         isValidId(matchId) &&
-                         incoming().keys().hasAll([
-                           'rivalId', 'rivalName', 'playerScore', 'rivalScore',
-                           'won', 'mvpCardId', 'egoPointsEarned', 'rankDelta', 'createdAt'
-                         ]) &&
-                         incoming().keys().hasOnly([
-                           'rivalId', 'rivalName', 'playerScore', 'rivalScore',
-                           'won', 'mvpCardId', 'egoPointsEarned', 'rankDelta', 'createdAt'
-                         ]) &&
-                         isValidMatchRecord(incoming());
+      allow list: if isSignedIn() &&
+                     (resource.data.status == 'waiting' || request.auth.uid in resource.data.memberUids);
 
-        allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(matchId);
-      }
+      allow create: if isSignedIn() &&
+                       isValidId(matchId) &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().status == 'waiting' &&
+                       incoming().turnUid == request.auth.uid &&
+                       incoming().turnNumber == 1 &&
+                       incoming().hostPoints == 0 &&
+                       incoming().guestPoints == 0 &&
+                       !('guestUid' in incoming()) &&
+                       !('guestName' in incoming()) &&
+                       !('guestDeckCardIds' in incoming()) &&
+                       !('guestActiveCardId' in incoming()) &&
+                       !('winnerUid' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'hostUid', 'hostName', 'hostDeckCardIds', 'memberUids',
+                         'status', 'turnUid', 'turnNumber', 'hostPoints', 'guestPoints',
+                         'hostActiveCardId', 'hostActiveHp', 'hostActiveMaxHp',
+                         'hostActiveEnergy', 'hostActiveIndex',
+                         'guestActiveHp', 'guestActiveMaxHp', 'guestActiveEnergy',
+                         'guestActiveIndex', 'lastActionMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostUid', 'hostName', 'hostDeckCardIds', 'memberUids',
+                         'status', 'turnUid', 'turnNumber', 'hostPoints', 'guestPoints',
+                         'hostActiveCardId', 'hostActiveHp', 'hostActiveMaxHp',
+                         'hostActiveEnergy', 'hostActiveIndex',
+                         'guestActiveHp', 'guestActiveMaxHp', 'guestActiveEnergy',
+                         'guestActiveIndex', 'lastActionMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOnlineMatch(incoming());
+
+      allow update: if isValidOnlineMatch(incoming()) &&
+                       isSignedIn() &&
+                       isValidId(matchId) &&
+                       existing().status != 'finished' &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().hostName == existing().hostName &&
+                       incoming().hostDeckCardIds == existing().hostDeckCardIds &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Opponent joins a waiting match
+                         (
+                           existing().status == 'waiting' &&
+                           request.auth.uid != existing().hostUid &&
+                           incoming().status == 'active' &&
+                           incoming().guestUid == request.auth.uid &&
+                           incoming().memberUids.size() == 2 &&
+                           incoming().memberUids[0] == existing().hostUid &&
+                           incoming().memberUids[1] == request.auth.uid &&
+                           incoming().turnUid == existing().hostUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'guestUid', 'guestName', 'guestDeckCardIds', 'memberUids', 'status',
+                             'guestActiveCardId', 'guestActiveHp', 'guestActiveMaxHp',
+                             'guestActiveEnergy', 'guestActiveIndex',
+                             'lastActionMessage', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Active player plays a turn (attach energy / attack / KO / win)
+                         (
+                           existing().status == 'active' &&
+                           request.auth.uid in existing().memberUids &&
+                           existing().turnUid == request.auth.uid &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().guestUid == existing().guestUid &&
+                           incoming().turnNumber == existing().turnNumber + 1 &&
+                           (
+                             (incoming().status == 'active' && incoming().turnUid in existing().memberUids && incoming().turnUid != request.auth.uid) ||
+                             (incoming().status == 'finished' && incoming().winnerUid in existing().memberUids)
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'turnUid', 'turnNumber', 'hostPoints', 'guestPoints', 'winnerUid',
+                             'hostActiveCardId', 'hostActiveHp', 'hostActiveMaxHp', 'hostActiveEnergy', 'hostActiveIndex',
+                             'guestActiveCardId', 'guestActiveHp', 'guestActiveMaxHp', 'guestActiveEnergy', 'guestActiveIndex',
+                             'lastActionMessage', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Participant forfeits or cancels a non-finished match
+                         (
+                           existing().status in ['waiting', 'active'] &&
+                           request.auth.uid in existing().memberUids &&
+                           incoming().status == 'finished' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'winnerUid', 'lastActionMessage', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(matchId) &&
+                       existing().status == 'waiting' &&
+                       existing().hostUid == request.auth.uid;
     }
   }
 }

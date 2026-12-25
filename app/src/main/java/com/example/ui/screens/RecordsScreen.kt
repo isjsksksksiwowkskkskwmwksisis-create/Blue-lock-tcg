@@ -113,7 +113,7 @@ fun RecordsScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "LOCAL EGOIST VAULT",
+                                text = "RANK #${profile.blueLockRank} • EGOIST VAULT",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = NeonCyanAura
                             )
@@ -134,13 +134,39 @@ fun RecordsScreen(
                         )
                         ArchiveStatCell(
                             label = "PACKS DONE",
-                            value = "$completedPacksCount/16",
+                            value = "$completedPacksCount/${BlueLockCatalog.packs.size}",
                             modifier = Modifier.weight(1f),
                             valueColor = PitchEmerald
                         )
                         ArchiveStatCell(
                             label = "EGO PTS",
                             value = "${profile.egoPoints}",
+                            modifier = Modifier.weight(1f),
+                            valueColor = EgoGold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ArchiveStatCell(
+                            label = "RANK",
+                            value = "#${profile.blueLockRank}",
+                            modifier = Modifier.weight(1f),
+                            valueColor = NeonCyanAura
+                        )
+                        ArchiveStatCell(
+                            label = "RECORD",
+                            value = "${profile.wins}W-${profile.losses}L",
+                            modifier = Modifier.weight(1f),
+                            valueColor = PitchEmerald
+                        )
+                        ArchiveStatCell(
+                            label = "GOALS",
+                            value = "${profile.goalsScored}",
                             modifier = Modifier.weight(1f),
                             valueColor = EgoGold
                         )
@@ -203,10 +229,10 @@ fun RecordsScreen(
             }
         }
 
-        // 16 Pack Completion Tracker
+        // Pack Completion Tracker
         item {
             Text(
-                text = "16 PACK COMPLETION",
+                text = "${BlueLockCatalog.packs.size} PACK COMPLETION",
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary
             )

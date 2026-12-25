@@ -43,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.BlueLockCatalog
+import com.example.model.CardRarity
 import com.example.model.PlayerProfile
 import com.example.model.Playstyle
 import com.example.model.StrikerCard
+import com.example.ui.components.Card3DInspectDialog
 import com.example.ui.components.StrikerCardCompact
 import com.example.ui.components.StrikerRosterCard
 import com.example.ui.theme.CardBorderDim
@@ -70,21 +72,27 @@ fun SquadScreen(
     var selectedFilter by remember { mutableStateOf<Playstyle?>(null) }
     var selectedPackId by remember { mutableStateOf<String?>(null) }
     var ownedOnly by remember { mutableStateOf(false) }
+    var missingOnly by remember { mutableStateOf(false) }
+    var apex99Only by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedSlotIndex by remember { mutableStateOf<Int?>(null) }
+    var inspectCard by remember { mutableStateOf<StrikerCard?>(null) }
 
     val unlockedSet = remember(profile.unlockedCardIds) { profile.unlockedCardIds.toSet() }
     val activeDeckSet = remember(profile.activeDeckIds) { profile.activeDeckIds.toSet() }
     val activeDeckCards = remember(profile.activeDeckIds) {
         profile.activeDeckIds.map { BlueLockCatalog.getCard(it) }
     }
+    val apexCount = remember { BlueLockCatalog.allCards.count { it.rarity == CardRarity.APEX_99 } }
 
-    val filteredRoster = remember(selectedFilter, selectedPackId, ownedOnly, searchQuery, unlockedSet) {
+    val filteredRoster = remember(selectedFilter, selectedPackId, ownedOnly, missingOnly, apex99Only, searchQuery, unlockedSet) {
         val q = searchQuery.trim().lowercase()
         BlueLockCatalog.allCards.filter { card ->
             (selectedFilter == null || card.playstyle == selectedFilter) &&
                 (selectedPackId == null || card.packId == selectedPackId) &&
                 (!ownedOnly || card.id in unlockedSet) &&
+                (!missingOnly || card.id !in unlockedSet) &&
+                (!apex99Only || card.rarity == CardRarity.APEX_99) &&
                 (q.isEmpty() ||
                     card.name.lowercase().contains(q) ||
                     card.title.lowercase().contains(q) ||
@@ -114,12 +122,12 @@ fun SquadScreen(
             ) {
                 Column {
                     Text(
-                        text = "SQUAD & 800-CARD ARCHIVE",
+                        text = "SQUAD & ${BlueLockCatalog.allCards.size}-CARD ARCHIVE",
                         style = MaterialTheme.typography.headlineMedium,
                         color = TextPrimary
                     )
                     Text(
-                        text = "${unlockedSet.size} / ${BlueLockCatalog.allCards.size} Strikers Unlocked",
+                        text = "${unlockedSet.size} / ${BlueLockCatalog.allCards.size} Strikers • $apexCount APEX 99 Cards",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -226,7 +234,7 @@ fun SquadScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search 800 strikers, weapons, or packs...") },
+                placeholder = { Text("Search ${BlueLockCatalog.allCards.size} strikers, weapons, or packs...") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Search,
@@ -270,13 +278,52 @@ fun SquadScreen(
             ) {
                 item {
                     FilterChip(
+                        selected = apex99Only,
+                        onClick = { apex99Only = !apex99Only },
+                        label = { Text("APEX 99 ($apexCount)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = EgoGold.copy(alpha = 0.12f),
+                            labelColor = EgoGold,
+                            selectedContainerColor = EgoGold.copy(alpha = 0.34f),
+                            selectedLabelColor = EgoGold
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = apex99Only,
+                            borderColor = EgoGold.copy(alpha = 0.65f),
+                            selectedBorderColor = EgoGold
+                        ),
+                        modifier = Modifier.testTag("squad_apex99_filter_chip")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = ownedOnly,
-                        onClick = { ownedOnly = !ownedOnly },
+                        onClick = {
+                            ownedOnly = !ownedOnly
+                            if (ownedOnly) missingOnly = false
+                        },
                         label = { Text("OWNED (${unlockedSet.size})") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = PitchEmerald.copy(alpha = 0.25f),
                             selectedLabelColor = PitchEmerald
                         )
+                    )
+                }
+                item {
+                    val missingCount = (BlueLockCatalog.allCards.size - unlockedSet.size).coerceAtLeast(0)
+                    FilterChip(
+                        selected = missingOnly,
+                        onClick = {
+                            missingOnly = !missingOnly
+                            if (missingOnly) ownedOnly = false
+                        },
+                        label = { Text("LEFT ($missingCount)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EgoGold.copy(alpha = 0.25f),
+                            selectedLabelColor = EgoGold
+                        ),
+                        modifier = Modifier.testTag("squad_missing_filter_chip")
                     )
                 }
                 item {
@@ -306,7 +353,7 @@ fun SquadScreen(
             }
         }
 
-        // Pack Series Filter Row (All 16 Packs)
+        // Pack Series Filter Row (All 24 Packs)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -316,7 +363,7 @@ fun SquadScreen(
                     FilterChip(
                         selected = selectedPackId == null,
                         onClick = { selectedPackId = null },
-                        label = { Text("ALL 16 PACKS") },
+                        label = { Text("ALL ${BlueLockCatalog.packs.size} PACKS") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = NeonCyanAura.copy(alpha = 0.2f),
                             selectedLabelColor = NeonCyanAura
@@ -349,28 +396,61 @@ fun SquadScreen(
             )
         }
 
-        // Virtualized 800-card Roster List
+        // Virtualized 1,200-card Roster List
         items(filteredRoster, key = { it.id }) { card ->
             val isUnlocked = card.id in unlockedSet
             val isInDeck = card.id in activeDeckSet
+            val performCardAction = {
+                if (!isUnlocked) {
+                    onUnlockCard(card)
+                } else if (selectedSlotIndex != null) {
+                    onSwapDeckSlot(selectedSlotIndex!!, card.id)
+                    selectedSlotIndex = null
+                } else {
+                    onDraftCard(card.id)
+                }
+            }
             StrikerRosterCard(
                 card = card,
                 isUnlocked = isUnlocked,
                 isInActiveDeck = isInDeck,
-                onActionClick = {
-                    if (!isUnlocked) {
-                        onUnlockCard(card)
-                    } else if (selectedSlotIndex != null) {
-                        onSwapDeckSlot(selectedSlotIndex!!, card.id)
-                        selectedSlotIndex = null
-                    } else {
-                        onDraftCard(card.id)
-                    }
-                },
+                onActionClick = performCardAction,
+                onInspect3D = { inspectCard = card },
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .testTag("roster_card_${card.id}")
             )
         }
+    }
+
+    val cardToInspect = inspectCard
+    if (cardToInspect != null) {
+        val isUnlocked = cardToInspect.id in unlockedSet
+        val isInDeck = cardToInspect.id in activeDeckSet
+        val actionLabel = when {
+            !isUnlocked -> "SCOUT (${cardToInspect.unlockCost} EP)"
+            selectedSlotIndex != null -> "PLACE IN SLOT #${selectedSlotIndex!! + 1}"
+            isInDeck -> null
+            else -> "EQUIP TO DECK"
+        }
+        Card3DInspectDialog(
+            card = cardToInspect,
+            actionLabel = actionLabel,
+            onActionClick = if (actionLabel != null) {
+                {
+                    if (!isUnlocked) {
+                        onUnlockCard(cardToInspect)
+                    } else if (selectedSlotIndex != null) {
+                        onSwapDeckSlot(selectedSlotIndex!!, cardToInspect.id)
+                        selectedSlotIndex = null
+                    } else {
+                        onDraftCard(cardToInspect.id)
+                    }
+                }
+            } else {
+                null
+            },
+            onDismiss = { inspectCard = null }
+        )
     }
 }

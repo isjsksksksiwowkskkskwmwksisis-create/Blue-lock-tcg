@@ -1,8 +1,8 @@
 {
   "entities": {
-    "PlayerProfile": {
-      "title": "PlayerProfile",
-      "description": "Blue Lock Egoist player profile, ranking, currency, unlocked strikers, and active 8-card tactical deck.",
+    "OnlineProfile": {
+      "title": "OnlineProfile",
+      "description": "Public Blue Lock online player profile, PvP Elo rating, W/L record, and squad snapshot for the global leaderboard. Contains no PII (no email or phone).",
       "type": "object",
       "properties": {
         "userId": {
@@ -11,35 +11,39 @@
         },
         "displayName": {
           "type": "string",
-          "description": "Player egoist display name."
+          "description": "Public egoist display name (1-40 characters)."
         },
         "blueLockRank": {
           "type": "integer",
-          "description": "Current Blue Lock ranking from 300 down to 1."
+          "description": "Current Blue Lock ranking from 1 to 300."
         },
-        "egoPoints": {
+        "rating": {
           "type": "integer",
-          "description": "Ego Points currency earned from matches used to unlock elite strikers."
+          "description": "Online PvP Elo rating (0-10000, starts at 1000)."
         },
         "wins": {
           "type": "integer",
-          "description": "Total matches won."
+          "description": "Total online PvP matches won."
         },
         "losses": {
           "type": "integer",
-          "description": "Total matches lost."
+          "description": "Total online PvP matches lost."
         },
         "goalsScored": {
           "type": "integer",
-          "description": "Total career goals scored across matches."
+          "description": "Total goals (KOs) scored in online PvP matches."
         },
-        "activeDeckIds": {
-          "type": "array",
-          "description": "Ordered list of 8 card IDs in the player's active match deck."
+        "squadAvgOvr": {
+          "type": "integer",
+          "description": "Average OVR of the player's active 8-card squad (50-99)."
         },
-        "unlockedCardIds": {
+        "deckCardIds": {
           "type": "array",
-          "description": "List of unlocked card IDs owned by the player (8 to 800)."
+          "description": "Bounded list of up to 8 card IDs from the player's active squad."
+        },
+        "publicListing": {
+          "type": "boolean",
+          "description": "Whether this profile is listed on the global leaderboard."
         },
         "createdAt": {
           "type": "string",
@@ -56,84 +60,167 @@
         "userId",
         "displayName",
         "blueLockRank",
-        "egoPoints",
+        "rating",
         "wins",
         "losses",
         "goalsScored",
-        "activeDeckIds",
-        "unlockedCardIds",
+        "squadAvgOvr",
+        "deckCardIds",
+        "publicListing",
         "createdAt",
         "updatedAt"
       ]
     },
-    "MatchRecord": {
-      "title": "MatchRecord",
-      "description": "Immutable record of a completed Blue Lock card battle against a rival stratum.",
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "Live 1v1 turn-based Blue Lock Pocket PvP match state between a host and a guest player.",
       "type": "object",
       "properties": {
-        "rivalId": {
+        "hostUid": {
           "type": "string",
-          "description": "Identifier of the rival stratum boss."
+          "description": "Firebase UID of the match host."
         },
-        "rivalName": {
+        "hostName": {
           "type": "string",
-          "description": "Display name of the rival stratum."
+          "description": "Display name of the match host."
         },
-        "playerScore": {
-          "type": "integer",
-          "description": "Goals scored by the player."
+        "hostDeckCardIds": {
+          "type": "array",
+          "description": "Host's active 1-8 striker card IDs."
         },
-        "rivalScore": {
-          "type": "integer",
-          "description": "Goals scored by the rival."
-        },
-        "won": {
-          "type": "boolean",
-          "description": "Whether the player won the match."
-        },
-        "mvpCardId": {
+        "guestUid": {
           "type": "string",
-          "description": "ID of the player's highest-impact striker card in the match."
+          "description": "Firebase UID of the joining opponent (omitted while waiting)."
         },
-        "egoPointsEarned": {
-          "type": "integer",
-          "description": "Ego Points awarded for this match."
+        "guestName": {
+          "type": "string",
+          "description": "Display name of the joining opponent (omitted while waiting)."
         },
-        "rankDelta": {
+        "guestDeckCardIds": {
+          "type": "array",
+          "description": "Guest's active 1-8 striker card IDs (omitted while waiting)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized array of participant UIDs (size 1 while waiting, size 2 when active/finished)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished"],
+          "description": "Lifecycle status of the PvP match."
+        },
+        "turnUid": {
+          "type": "string",
+          "description": "UID of the player allowed to make the current turn move."
+        },
+        "turnNumber": {
           "type": "integer",
-          "description": "Change in Blue Lock rank (negative means climbing toward #1)."
+          "description": "Monotonically increasing turn counter starting at 1."
+        },
+        "hostPoints": {
+          "type": "integer",
+          "description": "Points (KOs) scored by the host (0-3)."
+        },
+        "guestPoints": {
+          "type": "integer",
+          "description": "Points (KOs) scored by the guest (0-3)."
+        },
+        "winnerUid": {
+          "type": "string",
+          "description": "UID of the match winner (omitted until finished)."
+        },
+        "hostActiveCardId": {
+          "type": "string",
+          "description": "Host's currently active striker card ID."
+        },
+        "hostActiveHp": {
+          "type": "integer",
+          "description": "Host's active striker remaining HP."
+        },
+        "hostActiveMaxHp": {
+          "type": "integer",
+          "description": "Host's active striker max HP."
+        },
+        "hostActiveEnergy": {
+          "type": "integer",
+          "description": "Host's active striker attached Ego Energy."
+        },
+        "hostActiveIndex": {
+          "type": "integer",
+          "description": "Index into hostDeckCardIds for the active striker."
+        },
+        "guestActiveCardId": {
+          "type": "string",
+          "description": "Guest's currently active striker card ID (omitted while waiting)."
+        },
+        "guestActiveHp": {
+          "type": "integer",
+          "description": "Guest's active striker remaining HP."
+        },
+        "guestActiveMaxHp": {
+          "type": "integer",
+          "description": "Guest's active striker max HP."
+        },
+        "guestActiveEnergy": {
+          "type": "integer",
+          "description": "Guest's active striker attached Ego Energy."
+        },
+        "guestActiveIndex": {
+          "type": "integer",
+          "description": "Index into guestDeckCardIds for the active striker."
+        },
+        "lastActionMessage": {
+          "type": "string",
+          "description": "Short commentary line describing the latest move."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when the match was recorded (FieldValue.serverTimestamp())."
+          "description": "Server timestamp when the match lobby was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match was last updated (FieldValue.serverTimestamp())."
         }
       },
       "required": [
-        "rivalId",
-        "rivalName",
-        "playerScore",
-        "rivalScore",
-        "won",
-        "mvpCardId",
-        "egoPointsEarned",
-        "rankDelta",
-        "createdAt"
+        "hostUid",
+        "hostName",
+        "hostDeckCardIds",
+        "memberUids",
+        "status",
+        "turnUid",
+        "turnNumber",
+        "hostPoints",
+        "guestPoints",
+        "hostActiveCardId",
+        "hostActiveHp",
+        "hostActiveMaxHp",
+        "hostActiveEnergy",
+        "hostActiveIndex",
+        "guestActiveHp",
+        "guestActiveMaxHp",
+        "guestActiveEnergy",
+        "guestActiveIndex",
+        "lastActionMessage",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
+    "/online_profiles/{userId}": {
       "schema": {
-        "$ref": "#/entities/PlayerProfile"
+        "$ref": "#/entities/OnlineProfile"
       },
-      "description": "Per-user Blue Lock Egoist profile, rank, currency, unlocked roster, and active 8-card deck."
+      "description": "Public per-user online PvP profile and global leaderboard entry (no PII)."
     },
-    "/users/{userId}/matches/{matchId}": {
+    "/online_matches/{matchId}": {
       "schema": {
-        "$ref": "#/entities/MatchRecord"
+        "$ref": "#/entities/OnlineMatch"
       },
-      "description": "Per-user subcollection of completed card battle records."
+      "description": "Shared live 1v1 PvP match lobbies and turn-based game states."
     }
   }
 }

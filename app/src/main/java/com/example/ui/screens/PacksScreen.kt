@@ -1,9 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +19,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,30 +42,34 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.R
 import com.example.model.BlueLockCatalog
 import com.example.model.CardPack
 import com.example.model.PackOpeningResult
+import com.example.model.PackStamina
 import com.example.model.PlayerProfile
-import com.example.ui.components.StrikerCardCompact
+import com.example.ui.components.BoosterPackPouch
+import com.example.ui.components.PackContentsDialog
+import com.example.ui.components.PackOpeningOverlay
+import com.example.ui.components.RemainingCollectionCardsDialog
 import com.example.ui.theme.CardBorderDim
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.EgoGold
@@ -73,14 +82,24 @@ import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+import kotlin.math.absoluteValue
+
+private enum class PackSeriesFilter(val label: String) {
+    ALL("ALL (24)"),
+    WORLD_CUP("WORLD CUP (3)"),
+    NEL("NEL (5)"),
+    ORIGINALS("BLUE LOCK (16)")
+}
 
 @Composable
 fun PacksScreen(
     profile: PlayerProfile,
+    packCountdownMillis: Long,
     isOpeningPack: Boolean,
-    isClaimingEgo: Boolean,
     lastPackOpening: PackOpeningResult?,
-    onClaimEgoPoints: () -> Unit,
+    onOpenMissions: () -> Unit,
+    onOpenOnlineMode: () -> Unit = {},
     onOpenRandomPack: () -> Unit,
     onOpenPack: (CardPack) -> Unit,
     onDismissPackOpening: () -> Unit,
@@ -88,192 +107,563 @@ fun PacksScreen(
     modifier: Modifier = Modifier
 ) {
     var previewPack by remember { mutableStateOf<CardPack?>(null) }
+    var showCardsLeftDialog by remember { mutableStateOf(false) }
+    var selectedSeries by remember { mutableStateOf(PackSeriesFilter.ALL) }
+    val packs = remember(selectedSeries) {
+        when (selectedSeries) {
+            PackSeriesFilter.ALL -> BlueLockCatalog.packs
+            PackSeriesFilter.WORLD_CUP -> BlueLockCatalog.packs.filter { it.packNumber >= 22 }
+            PackSeriesFilter.NEL -> BlueLockCatalog.packs.filter { it.packNumber in 17..21 }
+            PackSeriesFilter.ORIGINALS -> BlueLockCatalog.packs.filter { it.packNumber <= 16 }
+        }
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { packs.size })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(selectedSeries) {
+        pagerState.scrollToPage(0)
+    }
+
     val unlockedSet = remember(profile.unlockedCardIds) { profile.unlockedCardIds.toSet() }
     val totalCards = BlueLockCatalog.allCards.size
     val collectedCount = unlockedSet.size.coerceAtMost(totalCards)
     val collectionProgress = (collectedCount.toFloat() / totalCards.coerceAtLeast(1)).coerceIn(0f, 1f)
 
-    LazyColumn(
+    val safePage = pagerState.currentPage.coerceIn(0, (packs.size - 1).coerceAtLeast(0))
+    val activePack = packs[safePage]
+    val activePackCards = remember(activePack.id) { BlueLockCatalog.getCardsForPack(activePack.id) }
+    val activeOwnedCount = remember(activePackCards, unlockedSet) {
+        activePackCards.count { it.id in unlockedSet }
+    }
+    val freeCharges = profile.freePackCharges.coerceIn(0, PackStamina.MAX_FREE_PACKS)
+    val hasFreePack = freeCharges > 0
+    val canOpenActive = hasFreePack || profile.egoPoints >= activePack.cost
+    val canOpenRandom = hasFreePack || profile.egoPoints >= BlueLockCatalog.RANDOM_PACK_COST
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianPitch),
-        contentPadding = PaddingValues(bottom = 24.dp),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        activePack.accentColor.copy(alpha = 0.16f),
+                        ObsidianPitch,
+                        MidnightTurf
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Banner + Ego Points Claim
-        item {
-            Box(
+        // Top Pocket-Style Status Header
+        Surface(
+            color = MidnightTurf.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, CardBorderDim),
+            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(216.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_arena_pitch),
-                    contentDescription = "Blue Lock card vault stadium",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    ObsidianPitch.copy(alpha = 0.30f),
-                                    ObsidianPitch.copy(alpha = 0.78f),
-                                    ObsidianPitch
-                                )
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = ObsidianPitch.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, EgoGold.copy(alpha = 0.75f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = "Ego Points",
+                                tint = EgoGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${profile.egoPoints} EP",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EgoGold
+                            )
+                        }
+                    }
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = ObsidianPitch.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, EgoGold.copy(alpha = 0.7f))
+                            onClick = onOpenOnlineMode,
+                            shape = RoundedCornerShape(999.dp),
+                            color = ElectricCobalt.copy(alpha = 0.28f),
+                            border = BorderStroke(1.2.dp, NeonCyanAura),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("packs_header_online_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Bolt,
-                                    contentDescription = "Ego Points",
-                                    tint = EgoGold,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = "Open Online 1v1 PvP",
+                                    tint = NeonCyanAura,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "${profile.egoPoints} EP",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = EgoGold
+                                    text = "ONLINE",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = NeonCyanAura
                                 )
                             }
                         }
 
                         Button(
-                            onClick = onClaimEgoPoints,
-                            enabled = !isClaimingEgo,
-                            shape = RoundedCornerShape(10.dp),
+                            onClick = onOpenMissions,
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = NeonCyanAura,
+                                containerColor = EgoGold,
                                 contentColor = ObsidianPitch
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .height(40.dp)
-                                .testTag("claim_ego_points_button")
+                                .height(48.dp)
+                                .testTag("go_to_missions_button")
                         ) {
-                            if (isClaimingEgo) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = ObsidianPitch
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.AddCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
+                            Icon(
+                                imageVector = Icons.Filled.TaskAlt,
+                                contentDescription = "Earn EP from Missions",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "MISSIONS",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold)
+                            )
+                        }
+                    }
+                }
+
+                // 12-Hour Free Pack Stamina Banner (HARD CAP: 2 Packs Max)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ObsidianPitch.copy(alpha = 0.88f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasFreePack) PitchEmerald.copy(alpha = 0.7f) else CardBorderDim
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("free_pack_stamina_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = "Free pack timer",
+                                tint = if (hasFreePack) PitchEmerald else EgoGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
                                 Text(
-                                    text = "CLAIM +200 EP",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    text = "FREE PACKS: $freeCharges / ${PackStamina.MAX_FREE_PACKS} MAX",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (hasFreePack) PitchEmerald else TextPrimary
+                                )
+                                Text(
+                                    text = if (freeCharges >= PackStamina.MAX_FREE_PACKS) {
+                                        "Storage FULL (Max 2 packs held)"
+                                    } else {
+                                        "Next free pack in ${PackStamina.formatCountdown(packCountdownMillis)} (12h)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (freeCharges >= PackStamina.MAX_FREE_PACKS) NeonCyanAura else EgoGold
                                 )
                             }
                         }
-                    }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            repeat(PackStamina.MAX_FREE_PACKS) { idx ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (idx < freeCharges) PitchEmerald else ElevatedSlate,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (idx < freeCharges) Color.White.copy(alpha = 0.7f) else CardBorderDim
+                                    ),
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height(26.dp)
+                                ) {}
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
                         Text(
-                            text = "16 EGOIST PACKS",
-                            style = MaterialTheme.typography.displayMedium,
+                            text = "BOOSTER PACK VAULT",
+                            style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
                         Text(
-                            text = "50 unique cards per pack • 800 total Blue Lock strikers",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            text = "$collectedCount / $totalCards CARDS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonCyanAura
                         )
+                    }
+
+                    Surface(
+                        onClick = { showCardsLeftDialog = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ElectricCobalt.copy(alpha = 0.25f),
+                        border = BorderStroke(1.dp, NeonCyanAura.copy(alpha = 0.8f)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("cards_left_button")
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Filled.Style,
+                                contentDescription = "See cards left",
+                                tint = NeonCyanAura,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Text(
-                                text = "COLLECTION ARCHIVE",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "CARDS LEFT (${(totalCards - collectedCount).coerceAtLeast(0)})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = NeonCyanAura
                             )
-                            Text(
-                                text = "$collectedCount / $totalCards CARDS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextPrimary
-                            )
                         }
-                        LinearProgressIndicator(
-                            progress = { collectionProgress },
-                            color = NeonCyanAura,
-                            trackColor = ElevatedSlate,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { collectionProgress },
+                    color = NeonCyanAura,
+                    trackColor = ObsidianPitch,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                )
+            }
+        }
+
+        // Pack Series Filter Strip (All 24 / World Cup / NEL / Blue Lock Originals)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(PackSeriesFilter.entries) { series ->
+                val isSelected = selectedSeries == series
+                val chipAccent = when (series) {
+                    PackSeriesFilter.WORLD_CUP -> EgoGold
+                    PackSeriesFilter.NEL -> Color(0xFFFF6E7F)
+                    PackSeriesFilter.ORIGINALS -> NeonCyanAura
+                    PackSeriesFilter.ALL -> NeonCyanAura
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) chipAccent.copy(alpha = 0.24f) else ElevatedSlate,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.6.dp else 1.dp,
+                        color = if (isSelected) chipAccent else CardBorderDim
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { selectedSeries = series }
+                        .testTag("pack_series_${series.name.lowercase()}")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 13.dp)
+                    ) {
+                        Text(
+                            text = series.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                            ),
+                            color = if (isSelected) chipAccent else TextSecondary
                         )
                     }
                 }
             }
         }
 
-        // Random Mystery Pack (picks 1 of 16 packs at random, draws 10 cards)
-        item {
-            RandomMysteryPackCard(
-                canAfford = profile.egoPoints >= BlueLockCatalog.RANDOM_PACK_COST,
-                isOpening = isOpeningPack,
-                onOpenRandomClick = onOpenRandomPack,
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .testTag("random_pack_card")
-            )
+        // Quick-Jump Pack Strip within Selected Series
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(packs, key = { _, pack -> pack.id }) { index, pack ->
+                val isSelected = safePage == index
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSelected) pack.accentColor.copy(alpha = 0.24f) else CardSurface,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) pack.accentColor else CardBorderDim
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            scope.launch { pagerState.animateScrollToPage(index) }
+                        }
+                        .testTag("pack_chip_${pack.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "#${pack.packNumber.toString().padStart(2, '0')}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSelected) pack.accentColor else TextMuted
+                        )
+                        Text(
+                            text = pack.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) TextPrimary else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
 
-        // All 16 Packs
-        items(BlueLockCatalog.packs, key = { it.id }) { pack ->
+        // Pokémon TCG Pocket Style 3D Booster Pack Carousel
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 72.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(344.dp)
+                .testTag("booster_pack_carousel")
+        ) { page ->
+            val pack = packs[page]
             val packCards = remember(pack.id) { BlueLockCatalog.getCardsForPack(pack.id) }
             val ownedInPack = remember(packCards, unlockedSet) {
                 packCards.count { it.id in unlockedSet }
             }
-            val canAfford = profile.egoPoints >= pack.cost
+            val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val pageOffset = signedOffset.absoluteValue
+            val scale = lerp(1f, 0.85f, pageOffset.coerceIn(0f, 1f))
+            val alpha = lerp(1f, 0.58f, pageOffset.coerceIn(0f, 1f))
 
-            PackItemCard(
-                pack = pack,
-                ownedCount = ownedInPack,
-                totalInPack = packCards.size,
-                canAfford = canAfford,
-                isOpening = isOpeningPack,
-                onOpenClick = { onOpenPack(pack) },
-                onPreviewClick = { previewPack = pack },
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .testTag("pack_card_${pack.id}")
-            )
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        rotationY = (signedOffset.coerceIn(-1f, 1f) * -22f)
+                        cameraDistance = 14f * density
+                        this.alpha = alpha
+                    }
+            ) {
+                BoosterPackPouch(
+                    pack = pack,
+                    ownedCount = ownedInPack,
+                    totalInPack = packCards.size,
+                    modifier = Modifier
+                        .width(228.dp)
+                        .height(332.dp)
+                        .clickable {
+                            if (pagerState.currentPage == page && canOpenActive && !isOpeningPack) {
+                                onOpenPack(pack)
+                            } else {
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            }
+                        }
+                        .testTag("pack_card_${pack.id}")
+                )
+            }
+        }
+
+        // Focused Pack Action Dock (Open Selected Pack + View 50 Cards + Open Random Pack)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ElevatedSlate.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, activePack.accentColor.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activePack.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = activePack.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { previewPack = activePack },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CardBorderDim),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("preview_pack_${activePack.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Style,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "OFFERING (${activePackCards.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                    }
+
+                    Button(
+                        onClick = { onOpenPack(activePack) },
+                        enabled = canOpenActive && !isOpeningPack,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasFreePack) PitchEmerald else ElectricCobalt,
+                            contentColor = if (hasFreePack) ObsidianPitch else Color.White,
+                            disabledContainerColor = ObsidianPitch,
+                            disabledContentColor = TextMuted
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_pack_${activePack.id}")
+                    ) {
+                        if (isOpeningPack) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (hasFreePack) {
+                                    "FREE PACK ($freeCharges/${PackStamina.MAX_FREE_PACKS})"
+                                } else {
+                                    "BUY • ${activePack.cost} EP"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+
+                // Random Mystery Pack CTA
+                Button(
+                    onClick = onOpenRandomPack,
+                    enabled = canOpenRandom && !isOpeningPack,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EgoGold,
+                        contentColor = ObsidianPitch,
+                        disabledContainerColor = ObsidianPitch,
+                        disabledContentColor = TextMuted
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_random_pack_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shuffle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hasFreePack) {
+                            "MYSTERY RANDOM PACK (USE FREE $freeCharges/${PackStamina.MAX_FREE_PACKS})"
+                        } else {
+                            "MYSTERY RANDOM PACK • ${BlueLockCatalog.RANDOM_PACK_COST} EP"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
         }
     }
 
     if (lastPackOpening != null) {
-        PackRevealDialog(
+        val openedPackCards = remember(lastPackOpening.pack.id) {
+            BlueLockCatalog.getCardsForPack(lastPackOpening.pack.id)
+        }
+        val openedOwnedCount = remember(openedPackCards, unlockedSet) {
+            openedPackCards.count { it.id in unlockedSet }
+        }
+        PackOpeningOverlay(
             opening = lastPackOpening,
+            ownedInPackCount = openedOwnedCount,
+            totalInPackCount = openedPackCards.size,
             onDismiss = onDismissPackOpening,
             onDraftCard = onDraftPulledCard
         )
@@ -287,518 +677,12 @@ fun PacksScreen(
             onDismiss = { previewPack = null }
         )
     }
-}
 
-@Composable
-private fun RandomMysteryPackCard(
-    canAfford: Boolean,
-    isOpening: Boolean,
-    onOpenRandomClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ElevatedSlate,
-        border = BorderStroke(1.5.dp, EgoGold.copy(alpha = 0.85f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            ObsidianPitch.copy(alpha = 0.92f),
-                            MidnightTurf,
-                            EgoGold.copy(alpha = 0.16f)
-                        )
-                    )
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(EgoGold.copy(alpha = 0.18f))
-                        .border(1.2.dp, EgoGold, RoundedCornerShape(12.dp))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Random Pack",
-                        tint = EgoGold,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "RANDOM PACK DRAW",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = EgoGold
-                    )
-                    Text(
-                        text = "Randomly rolls 1 of the 16 packs • Draws 10 striker cards",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            }
-
-            Button(
-                onClick = onOpenRandomClick,
-                enabled = canAfford && !isOpening,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = EgoGold,
-                    contentColor = ObsidianPitch,
-                    disabledContainerColor = ObsidianPitch,
-                    disabledContentColor = TextMuted
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .testTag("open_random_pack_button")
-            ) {
-                if (isOpening) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = ObsidianPitch
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "GET RANDOM PACK (10 CARDS) • ${BlueLockCatalog.RANDOM_PACK_COST} EP",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PackItemCard(
-    pack: CardPack,
-    ownedCount: Int,
-    totalInPack: Int,
-    canAfford: Boolean,
-    isOpening: Boolean,
-    onOpenClick: () -> Unit,
-    onPreviewClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = CardSurface,
-        border = BorderStroke(1.2.dp, pack.accentColor.copy(alpha = 0.65f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(
-                    id = if (pack.packNumber % 2 == 0) R.drawable.img_striker_crimson else R.drawable.img_striker_blue
-                ),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .alpha(0.18f)
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                ObsidianPitch.copy(alpha = 0.94f),
-                                MidnightTurf.copy(alpha = 0.86f),
-                                pack.accentColor.copy(alpha = 0.14f)
-                            )
-                        )
-                    )
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(pack.accentColor.copy(alpha = 0.16f))
-                                .border(1.2.dp, pack.accentColor, RoundedCornerShape(12.dp))
-                        ) {
-                            Text(
-                                text = "#${pack.packNumber.toString().padStart(2, '0')}",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = pack.accentColor
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = pack.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = pack.subtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = pack.accentColor
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = ObsidianPitch.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, CardBorderDim)
-                    ) {
-                        Text(
-                            text = "$ownedCount/$totalInPack",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = pack.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = pack.accentColor.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = pack.guaranteedTierLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = pack.accentColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    Text(
-                        text = pack.featuredStars,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onPreviewClick,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, CardBorderDim),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("preview_pack_${pack.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Style,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "50 CARDS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
-                        )
-                    }
-
-                    Button(
-                        onClick = onOpenClick,
-                        enabled = canAfford && !isOpening,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricCobalt,
-                            contentColor = Color.White,
-                            disabledContainerColor = ObsidianPitch,
-                            disabledContentColor = TextMuted
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .testTag("open_pack_${pack.id}")
-                    ) {
-                        if (isOpening) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "OPEN PACK • ${pack.cost} EP",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PackRevealDialog(
-    opening: PackOpeningResult,
-    onDismiss: () -> Unit,
-    onDraftCard: (String) -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = ElevatedSlate,
-            border = BorderStroke(2.dp, opening.pack.accentColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .testTag("pack_reveal_dialog")
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = if (opening.isRandomPackDraw) {
-                        "RANDOM PACK: #${opening.pack.packNumber.toString().padStart(2, '0')} ${opening.pack.name.uppercase()}!"
-                    } else {
-                        "${opening.pack.name.uppercase()} OPENED!"
-                    },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = NeonCyanAura
-                )
-
-                val newCount = opening.pulls.count { !it.isDuplicate }
-                Text(
-                    text = "${opening.pulls.size} Cards Drawn • $newCount New Strikers" +
-                        if (opening.totalDupeRefundEp > 0) " • +${opening.totalDupeRefundEp} EP Dupe Bonus" else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = EgoGold
-                )
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    itemsIndexed(opening.pulls, key = { _, pull -> pull.card.id }) { index, pull ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                color = if (pull.isDuplicate) EgoGold.copy(alpha = 0.2f) else PitchEmerald.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "#${index + 1}/${opening.pulls.size} " +
-                                        if (pull.isDuplicate) "DUPE +${pull.refundEp} EP" else "NEW!",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (pull.isDuplicate) EgoGold else PitchEmerald,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            StrikerCardCompact(
-                                card = pull.card,
-                                isSelected = !pull.isDuplicate,
-                                onClick = { onDraftCard(pull.card.id) },
-                                modifier = Modifier
-                                    .width(134.dp)
-                                    .height(186.dp)
-                            )
-
-                            Text(
-                                text = pull.card.rarity.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = pull.card.rarity.badgeColor
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Tap any pulled card to draft it straight into your 8-card Squad.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
-
-                Button(
-                    onClick = onDismiss,
-                    shape = MaterialTheme.shapes.medium,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCobalt,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("collect_pack_button")
-                ) {
-                    Text(
-                        text = "COLLECT & CONTINUE",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PackContentsDialog(
-    pack: CardPack,
-    unlockedSet: Set<String>,
-    onDismiss: () -> Unit
-) {
-    val packCards = remember(pack.id) {
-        BlueLockCatalog.getCardsForPack(pack.id).sortedByDescending { it.ovr }
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = ElevatedSlate,
-            border = BorderStroke(1.5.dp, pack.accentColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column {
-                    Text(
-                        text = pack.name,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "${packCards.size} Cards in Edition",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = pack.accentColor
-                    )
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(packCards, key = { it.id }) { card ->
-                        val owned = card.id in unlockedSet
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = ObsidianPitch.copy(alpha = 0.85f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (owned) PitchEmerald.copy(alpha = 0.6f) else CardBorderDim
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "#${card.jerseyNumber} ${card.name} • ${card.title}",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${card.rarity.label} • ${card.playstyle.displayName} • ${card.weaponName}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = card.rarity.badgeColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (owned) "OWNED (${card.ovr})" else "OVR ${card.ovr}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (owned) PitchEmerald else TextMuted
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = onDismiss,
-                    shape = MaterialTheme.shapes.medium,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCobalt,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Text("CLOSE")
-                }
-            }
-        }
+    if (showCardsLeftDialog) {
+        RemainingCollectionCardsDialog(
+            activePack = activePack,
+            unlockedSet = unlockedSet,
+            onDismiss = { showCardsLeftDialog = false }
+        )
     }
 }
